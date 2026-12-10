@@ -239,11 +239,18 @@ class TestMCP < Minitest::Test
     refute_includes header, "\r"
   end
 
-  # Appended after -s/--header, emate read each path as another value of
-  # that flag and the attachment never reached the message (2026-10-13).
-  def test_attachments_lead_the_argv_ahead_of_every_flag
-    argv = compose_argv({ "to" => "a@b.c", "subject" => "S", "references" => "<r@x>", "attachments" => ["/tmp/a.pdf", "/tmp/b.jpg"] })
-    assert_equal ["/tmp/a.pdf", "/tmp/b.jpg"], argv.first(2)
+  # Bare after -s/--header, emate read each path as another value of that
+  # flag (2026-10-13); first, it read every flag as another attachment and
+  # the draft lost From/To/Subject (2026-12-10). Behind `--`, neither.
+  def test_attachments_follow_an_end_of_options_marker_after_every_flag
+    argv = compose_argv({ "to" => "a@b.c", "subject" => "S", "references" => "<r@x>", "reply_to" => "42", "attachments" => ["/tmp/a.pdf", "/tmp/b.jpg"] })
+    assert_equal ["--", "/tmp/a.pdf", "/tmp/b.jpg"], argv.last(3)
+    assert_equal 1, argv.count("--")
+    assert_includes argv.first(argv.index("--")), "--reply-to"
+  end
+
+  def test_no_end_of_options_marker_without_attachments
+    refute_includes compose_argv({ "to" => "a@b.c", "subject" => "S" }), "--"
   end
   
   def test_a_call_with_no_recipient_and_no_parent_is_an_error

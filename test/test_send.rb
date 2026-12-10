@@ -179,6 +179,14 @@ class TestSend < Minitest::Test
     refute_includes out, "--reply-to"
   end
 
+  # Attachments sit behind `--`; derived flags pushed after them would be read
+  # as more attachments, so they must land in front of the marker (2026-12-10).
+  def test_derived_flags_land_before_the_end_of_options_marker
+    out = captured_argv(["--reply-to", "<parent@example.com>", "--", "/tmp/a.jpg"])
+    argv_line = out.lines.first
+    assert_match(/-s Re: Closet flickering .*--header In-Reply-To: .*--markup markdown -- \/tmp\/a\.jpg$/, argv_line.chomp)
+  end
+
   def test_explicitly_passed_fields_win_over_derived_ones
     out = captured_argv(["-t", "someone@example.com", "-s", "My subject", "--reply-to", "<p@example.com>"])
     assert_includes out, "-t someone@example.com"

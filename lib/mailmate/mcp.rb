@@ -580,10 +580,15 @@ module Mailmate
     # Shared message-composition argv for both send and draft (everything bar
     # the body, which is piped on stdin, and the send-only `--send-now`).
     def compose_argv(args)
-      # Attachments FIRST. emate reads every bare path after a multi-value
-      # flag (-s, --header, …) as another value of that flag, so appended
-      # after them they were silently lost. See CLI::Send#emate_args.
-      argv = Array(args["attachments"]).map(&:to_s)
+      # Attachments LAST, behind an end-of-options `--`. emate reads every
+      # bare path after a multi-value flag (-s, --header, …) as another value
+      # of that flag, so appended bare they were silently lost (2026-10-13).
+      # Put first instead, emate (MailMate 2.0r6292) reads every flag after
+      # the first path as another attachment: the draft opened with the body
+      # and the files but no From/To/Cc/Subject, no threading headers and no
+      # Markdown (2026-12-10). `--` ends option parsing, so neither can happen.
+      # See CLI::Send#emate_args and #splice, which keep their flags in front.
+      argv = []
       argv.push("-f", args["from"].to_s)    if args["from"]
       argv.push("-t", args["to"].to_s)      if args["to"]
       argv.push("-c", args["cc"].to_s)      if args["cc"]
@@ -607,6 +612,8 @@ module Mailmate
         argv.push(flag, parent.to_s)
         argv << "--no-quote" if args["quote"] == false
       end
+      attachments = Array(args["attachments"]).map(&:to_s)
+      argv.push("--", *attachments) unless attachments.empty?
       argv
     end
 

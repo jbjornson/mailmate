@@ -142,6 +142,21 @@ class TestReplyPrefill < Minitest::Test
     end
   end
 
+  # A quoted-printable UTF-8 parent with umlauts (MailMate's own sent mail):
+  # the quote must come back as UTF-8 so it can be joined to a UTF-8 reply.
+  def test_plain_quote_of_a_quoted_printable_utf8_parent_is_utf8_and_joins
+    raw = eml(headers: { "Content-Type" => "text/plain; charset=UTF-8",
+                         "Content-Transfer-Encoding" => "quoted-printable" },
+              body: "Gr=C3=BCsse aus Z=C3=BCrich\n")
+    with_parent(raw) do
+      q = build.quoted_body
+      assert_equal Encoding::UTF_8, q.encoding
+      assert q.valid_encoding?
+      assert_includes q, "> Grüsse aus Zürich"
+      assert_includes "Freundliche Grüsse\n\n" + q, "Zürich"
+    end
+  end
+
   HTML_ONLY = "From: parent@example.com\nSubject: Hi\nMessage-ID: <p@example.com>\n" \
               "Content-Type: text/html\n\n<p>Hello <b>there</b></p>"
 

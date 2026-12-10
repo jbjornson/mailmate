@@ -169,7 +169,11 @@ module Mailmate
       # for the flag itself, so `-t a@x --reply-to <id>` keeps a@x and still
       # threads — overriding a visible field must never drop the headers.
       def splice(argv, prefill)
-        out = argv.dup
+        # Derived flags go in front of a `--` (attachments follow it), never
+        # behind it, where emate would read them as more attachments.
+        at = argv.index("--") || argv.length
+        out = argv[0...at]
+        tail = argv[at..] || []
         out.push("-f", prefill.from) if prefill.from && !passed?(argv, %w[-f --from])
         unless passed?(argv, %w[-t --to])
           prefill.to.each { |a| out.push("-t", a) }
@@ -184,7 +188,7 @@ module Mailmate
         # a duplicate header. Skip ours when they've hand-set either one.
         out.push("--header", "In-Reply-To: #{prefill.in_reply_to}") if prefill.in_reply_to && !header_passed?(argv, "in-reply-to")
         out.push("--header", "References: #{prefill.references}")   if prefill.references && !header_passed?(argv, "references")
-        out
+        out + tail
       end
 
       def passed?(argv, flags)

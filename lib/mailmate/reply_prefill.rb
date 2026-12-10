@@ -180,14 +180,26 @@ module Mailmate
     end
 
     # The text/plain alternative, or "" when the message is HTML-only.
+    # `decoded` (not `body.decoded`) so the declared charset is transcoded to
+    # UTF-8: `body.decoded` returns the raw bytes tagged BINARY, and joining
+    # those to a UTF-8 reply body with any non-ASCII character raised
+    # Encoding::CompatibilityError (a quoted-printable UTF-8 parent, 10.12.2026).
     def plain_body(mail)
       part = mail.multipart? ? mail.text_part : mail
       return "" if part.nil?
       return "" if part.respond_to?(:mime_type) && part.mime_type && part.mime_type != "text/plain"
 
-      part.body.decoded.to_s
+      utf8(part.decoded.to_s)
     rescue StandardError
       ""
+    end
+
+    # A UTF-8 string whatever the source said: bytes that are not valid UTF-8
+    # are replaced rather than raised on when the quote is joined.
+    def utf8(text)
+      return text if text.encoding == Encoding::UTF_8 && text.valid_encoding?
+
+      text.dup.force_encoding(Encoding::UTF_8).scrub("\uFFFD")
     end
 
     # The text/html part rendered to markdown (Mailmate::HtmlMarkdown), or ""
