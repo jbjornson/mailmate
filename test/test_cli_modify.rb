@@ -108,6 +108,82 @@ class TestCliModify < Minitest::Test
     end
   end
 
+  # ---- run: deleting a draft ----
+
+  DRAFT_PATH = "/s/IMAP/acct/Drafts.mailbox/Messages/42.eml"
+
+  # Resolve "42" to a draft on disk; `drive` (the mid: path) must not run.
+  def with_draft_target(path: DRAFT_PATH, trash: nil, &blk)
+    trash ||= ->(*) { flunk "trash_draft must not run" }
+    Mailmate::EmlLookup.stub(:resolve_id, 42) do
+      Mailmate::EmlLookup.stub(:path_for, path) do
+        Mailmate::HeaderReader.stub(:message_id, "abc@example.com") do
+          M.stub(:drive, ->(*) { flunk "drafts must not go through the mid: path" }) do
+            Mailmate::DraftReviser.stub(:trash_draft, trash, &blk)
+          end
+        end
+      end
+    end
+  end
+
+  def test_run_deletes_a_draft_through_draft_reviser
+    seen = nil
+    trash = ->(eml_id, path) { seen = [eml_id, path]; ["moved to Trash", nil, {}] }
+    code = out = nil
+    with_draft_target(trash: trash) { out = capture_stdout { code = M.run(["42", "delete"]) } }
+    assert_equal 0, code
+    assert_equal [42, DRAFT_PATH], seen
+    assert_match(/moved 42\.eml to Trash/, out)
+  end
+
+  def test_run_exits_3_when_the_draft_is_left_in_place
+    trash = ->(*) { ["left in place", "a window showing it did not close (unsaved changes?)", {}] }
+    code = err = nil
+    with_draft_target(trash: trash) { err = capture_warn { code = M.run(["42", "delete"]) } }
+    assert_equal 3, code
+    assert_match(/left in place — a window showing it did not close/, err)
+  end
+
+  def test_run_emits_a_ticket_after_deleting_a_draft
+    trash = ->(*) { ["moved to Trash", nil, {}] }
+    out = nil
+    with_draft_target(trash: trash) do
+      capture_warn { out = capture_stdout { M.run(["42", "delete", "--emit-check"]) } }
+    end
+    assert_equal({ "eml_id" => 42, "message_id" => "abc@example.com", "expectations" => [] }, JSON.parse(out))
+  end
+
+  def test_run_refuses_a_draft_delete_chained_with_other_actions
+    code = nil
+    with_draft_target { capture_warn { code = M.run(["42", "read", "delete"]) } }
+    assert_equal 2, code
+  end
+
+  def test_run_draft_delete_dry_run_touches_nothing
+    code = out = nil
+    with_draft_target { out = capture_stdout { code = M.run(["42", "delete", "--dry-run"]) } }
+    assert_equal 0, code
+    assert_match(/would select 42\.eml/, out)
+  end
+
+  def test_run_non_draft_delete_still_uses_the_mid_path
+    driven = nil
+    Mailmate::EmlLookup.stub(:resolve_id, 42) do
+      Mailmate::EmlLookup.stub(:path_for, "/s/IMAP/acct/INBOX.mailbox/Messages/42.eml") do
+        Mailmate::HeaderReader.stub(:message_id, "abc@example.com") do
+          M.stub(:warn_on_duplicates, nil) do
+            M.stub(:drive, ->(_id, _mid, actions, _o) { driven = actions; true }) do
+              Mailmate::DraftReviser.stub(:trash_draft, ->(*) { flunk "not a draft" }) do
+                assert_equal 0, M.run(["42", "delete"])
+              end
+            end
+          end
+        end
+      end
+    end
+    assert_equal [["delete", "deleteMessage:", []]], driven
+  end
+
   # ---- warn_on_duplicates ----
 
   def test_warn_on_duplicates_silent_when_only_one

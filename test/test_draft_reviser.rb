@@ -186,7 +186,7 @@ class TestDraftReviser < Minitest::Test
 
   def test_trash_old_stops_when_the_selection_is_not_the_draft
     driver = FakeDriver.new
-    driver.evaluate_result = "selection was not exactly the old draft (0 selected)"
+    driver.evaluate_result = "selection was not exactly the draft (2 selected)"
     status = reason = nil
     stub_source(["imap://me@x/Drafts"]) do
       R.stub(:settle, 0) do
@@ -194,7 +194,7 @@ class TestDraftReviser < Minitest::Test
       end
     end
     assert_equal "left in place", status
-    assert_match(/not exactly the old draft/, reason)
+    assert_match(/not exactly the draft/, reason)
     assert_equal [999], driver.closed, "our viewer is always closed"
   end
 
@@ -227,5 +227,57 @@ class TestDraftReviser < Minitest::Test
     end
     assert_equal "left in place", status
     assert_empty driver.performed
+  end
+
+  # ---- delete ----
+
+  def test_delete_needs_an_id
+    res = R.delete({}, driver: FakeDriver.new)
+    assert res[:isError]
+    assert_match(/needs `id`/, res[:content].first[:text])
+  end
+
+  def test_delete_refuses_a_message_outside_drafts
+    driver = FakeDriver.new
+    with_lookup(path: "/s/IMAP/acct/INBOX.mailbox/Messages/42.eml") do
+      res = R.delete({ "id" => "42" }, driver: driver)
+      assert res[:isError]
+      assert_match(/not in a Drafts mailbox; delete_draft only deletes drafts/, res[:content].first[:text])
+    end
+    assert_empty driver.performed
+  end
+
+  def test_delete_closes_the_composer_and_moves_the_draft
+    driver = FakeDriver.new(window_list: [[7, "Re: Plans"], [8, "Inbox (3 messages)"]])
+    res = nil
+    with_lookup(path: "/s/IMAP/acct/Drafts.mailbox/Messages/42.eml") do
+      R.stub(:read_fields, OLD.dup) do
+        stub_source(["imap://me@x/Drafts", "imap://me@x/Trash"]) do
+          R.stub(:settle, 0) { res = R.delete({ "id" => "42" }, driver: driver) }
+        end
+      end
+    end
+    refute res[:isError]
+    report = JSON.parse(res[:content].first[:text])
+    assert_equal({ "eml_id" => 42, "message_id" => "abc@example.com", "subject" => "Re: Plans", "status" => "moved to Trash" }, report)
+    assert_equal [7, 999], driver.closed
+    assert_includes driver.performed, ["selectWithFilter:", "message-id = 'abc@example.com'"]
+  end
+
+  def test_delete_is_an_error_when_the_draft_stays
+    driver = FakeDriver.new
+    driver.evaluate_result = "selection was not exactly the draft (2 selected)"
+    res = nil
+    with_lookup(path: "/s/IMAP/acct/Drafts.mailbox/Messages/42.eml") do
+      R.stub(:read_fields, OLD.dup) do
+        stub_source(["imap://me@x/Drafts"]) do
+          R.stub(:settle, 0) { res = R.delete({ "id" => "42" }, driver: driver) }
+        end
+      end
+    end
+    assert res[:isError]
+    report = JSON.parse(res[:content].first[:text])
+    assert_equal "left in place", report["status"]
+    assert_match(/2 selected/, report["reason"])
   end
 end

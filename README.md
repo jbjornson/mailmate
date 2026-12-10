@@ -139,7 +139,7 @@ Then `mmdiscover` as above.
 
 ### MCP server (manual setup)
 
-The gem ships an MCP server (`exe/mailmate-mcp`) that exposes the same surface to AI assistants as JSON-RPC tools: `search`, `message`, `modify`, `verify`, `send`, `draft`, `open`, `list_mailboxes`, `list_tags`, `resolve_id`. Every tool carries MCP annotations (`readOnlyHint`/`destructiveHint`) so clients can apply sensible permission behavior. If you installed via the plugin or one-line installer above, this is already wired up; after a plain `gem install mailmate`, register it yourself:
+The gem ships an MCP server (`exe/mailmate-mcp`) that exposes the same surface to AI assistants as JSON-RPC tools: `search`, `message`, `modify`, `verify`, `send`, `draft`, `revise_draft`, `delete_draft`, `open`, `list_mailboxes`, `list_tags`, `resolve_id`. Every tool carries MCP annotations (`readOnlyHint`/`destructiveHint`) so clients can apply sensible permission behavior. If you installed via the plugin or one-line installer above, this is already wired up; after a plain `gem install mailmate`, register it yourself:
 
 ```bash
 claude mcp add --scope user mailmate "$(which mailmate-mcp)"
@@ -310,6 +310,11 @@ mm-modify 183715 move Archive
 # the tag/read; letting MailMate do the move too keeps its state in sync
 # with itself, no #source-index staleness window.
 mm-modify 183715 tag processed read move Archive
+
+# Delete a draft (moves it to Trash). A draft's mid: URL opens a composer,
+# where delete does nothing, so drafts are selected in a fresh viewer and
+# trashed only if exactly that draft is selected; otherwise exit 3.
+mm-modify 190042 delete
 
 # Dry-run first
 mm-modify 183715 archive --dry-run

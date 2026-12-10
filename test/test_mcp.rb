@@ -37,6 +37,21 @@ class TestMCP < Minitest::Test
     assert_includes names, "draft"
   end
 
+  def test_delete_draft_is_listed_and_marked_destructive
+    tool = S.tools_list({}).find { |t| t[:name] == "delete_draft" }
+    refute_nil tool
+    assert tool[:annotations][:destructiveHint]
+    assert_equal %w[id], tool[:inputSchema][:required]
+  end
+
+  def test_dispatch_routes_delete_draft_to_draft_reviser
+    got = nil
+    Mailmate::DraftReviser.stub(:delete, ->(a) { got = a; { content: [], isError: false } }) do
+      refute S.dispatch("delete_draft", { "id" => "42" })[:isError]
+    end
+    assert_equal({ "id" => "42" }, got)
+  end
+
   def test_send_is_listed_when_enabled
     names = S.tools_list({ "MAILMATE_MCP_ENABLE_SEND" => "1" }).map { |t| t[:name] }
     assert_includes names, "send"

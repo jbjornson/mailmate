@@ -38,8 +38,9 @@ module Mailmate
     # the gem so the MCP is self-sufficient (no companion skill required).
     INSTRUCTIONS = <<~INSTRUCTIONS.strip
       Read and act on MailMate's local mail store on macOS. `search`, `message`,
-      `resolve_id`, and `list_*` are read-only; `send`, `draft`, `modify`, and
-      `open` require MailMate to be running (they drive the app).
+      `resolve_id`, and `list_*` are read-only; `send`, `draft`, `revise_draft`,
+      `delete_draft`, `modify`, and `open` require MailMate to be running
+      (they drive the app).
 
       Composing (send / draft)
       - `send` is only offered when the server runs with
@@ -58,6 +59,7 @@ module Mailmate
       - To change a saved draft, use `revise_draft`. MailMate can't edit a draft
         in place, so it saves the revised copy and moves the old one to Trash.
         Read the draft first with `message` if you only want to tweak it.
+      - To delete a saved draft, use `delete_draft` (moves it to Trash).
       - Replying: pass `reply_to` (the parent's eml-id or Message-ID) and the
         threading headers, recipient and "Re:" subject are derived for you.
         `reply_all_to` replies to all; `forward` forwards (supply `to`).
@@ -185,6 +187,9 @@ module Mailmate
 
           Valid actions: read unread flag unflag tag untag clear-tags archive
           junk not-junk mute delete move
+
+          ["delete"] on a draft moves it to Trash the way `delete_draft` does
+          (delete must be the only action for a draft).
 
           Verifying the action landed (it can't be read back from MailMate, so
           this re-reads the target eml-id's #flags index — the only way to catch
@@ -314,6 +319,20 @@ module Mailmate
             bcc: { type: "string", description: "New BCC recipient(s). Omit to keep; pass an empty string to clear." },
             subject: { type: "string", description: "New subject. Omit to keep the old one." },
             body: { type: "string", description: "New markdown body (the whole body). Omit to keep the old one." },
+          },
+          required: %w[id],
+          additionalProperties: false,
+        },
+      },
+      {
+        name: "delete_draft",
+        title: "Delete a draft",
+        annotations: { title: "Delete a draft", readOnlyHint: false, destructiveHint: true },
+        description: "Move a saved draft to Trash through MailMate. Use this for drafts: `modify` with [\"delete\"] works by opening the message, and a draft opens in a composer where delete does nothing. Closes any window already showing the draft first; if one won't close (unsaved changes), or MailMate doesn't select exactly that draft, the draft stays put and the result says why (isError). Returns JSON {eml_id, message_id, subject, status, reason?}.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: { type: "string", description: "eml-id or RFC Message-ID of the draft (it must be in a Drafts mailbox)." },
           },
           required: %w[id],
           additionalProperties: false,
@@ -458,6 +477,7 @@ module Mailmate
       when "send"           then send_enabled? ? call_send(args) : text_error(SEND_DISABLED_MESSAGE)
       when "draft"          then call_draft(args)
       when "revise_draft"   then call_revise_draft(args)
+      when "delete_draft"   then Mailmate::DraftReviser.delete(args)
       when "open"           then call_open(args)
       when "list_mailboxes" then call_list_mailboxes(args)
       when "list_tags"      then call_list_tags(args)

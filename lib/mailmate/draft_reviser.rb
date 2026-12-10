@@ -23,6 +23,9 @@ module Mailmate
   #
   # Any step that can't be confirmed leaves the old draft where it is and
   # says so in the result. Nothing here can send mail.
+  #
+  # Steps 3–4 on their own delete a draft (the MCP `delete_draft` tool, and
+  # `mm-modify <draft> delete`, whose usual `mid:` path can't reach drafts).
   module DraftReviser
     extend self
 
@@ -30,6 +33,7 @@ module Mailmate
     SAVE_TIMEOUT  = 15.0
     TRASH_TIMEOUT = 10.0
     POLL          = 0.25
+    MOVED         = "moved to Trash"
 
     # ---- reading the old draft ----------------------------------------------
 
@@ -90,12 +94,8 @@ module Mailmate
       id = args["id"].to_s
       return error("revise_draft needs `id` (eml-id or Message-ID of the draft).") if id.empty?
 
-      eml_id = Mailmate::EmlLookup.resolve_id(id)
-      return error("Not found: #{id.inspect}") if eml_id.nil? || eml_id.zero?
-
-      path = Mailmate::EmlLookup.path_for(eml_id)
-      return error("Not found: #{eml_id}.eml") unless path
-      return error("#{eml_id} is not in a Drafts mailbox; revise_draft only replaces drafts.") unless draft_path?(path)
+      eml_id, path, err = locate_draft(id, "revise_draft only replaces drafts.")
+      return error(err) if err
 
       old = read_fields(path)
       before_files   = draft_files
@@ -125,6 +125,44 @@ module Mailmate
       error("#{e.class}: #{e.message}")
     end
 
+    # [eml_id, path, nil] for a draft, or [nil, nil, error message].
+    def locate_draft(id, not_a_draft_note)
+      eml_id = Mailmate::EmlLookup.resolve_id(id)
+      return [nil, nil, "Not found: #{id.inspect}"] if eml_id.nil? || eml_id.zero?
+
+      path = Mailmate::EmlLookup.path_for(eml_id)
+      return [nil, nil, "Not found: #{eml_id}.eml"] unless path
+      return [nil, nil, "#{eml_id} is not in a Drafts mailbox; #{not_a_draft_note}"] unless draft_path?(path)
+
+      [eml_id, path, nil]
+    end
+
+    # ---- deleting a draft ------------------------------------------------------
+
+    # The MCP `delete_draft` tool: move one draft to Trash. isError unless
+    # MailMate confirms the move.
+    def delete(args, driver: Mailmate::AppleScriptDriver.new)
+      id = args["id"].to_s
+      return error("delete_draft needs `id` (eml-id or Message-ID of the draft).") if id.empty?
+
+      eml_id, path, err = locate_draft(id, "delete_draft only deletes drafts (use `modify` with [\"delete\"] for other mail).")
+      return error(err) if err
+
+      status, reason, old = trash_draft(eml_id, path, driver: driver)
+      report = { eml_id: eml_id, message_id: old["message_id"], subject: old["subject"], status: status }
+      report[:reason] = reason if reason
+      { content: [{ type: "text", text: JSON.pretty_generate(report) }], isError: status != MOVED }
+    rescue ArgumentError, Mailmate::AppleScriptDriver::Error => e
+      error("#{e.class}: #{e.message}")
+    end
+
+    # Move the draft at `path` to Trash. Returns [status, reason_or_nil, fields].
+    def trash_draft(eml_id, path, driver: Mailmate::AppleScriptDriver.new)
+      old = read_fields(path)
+      status, reason = trash_old(eml_id, old, driver.windows, driver)
+      [status, reason, old]
+    end
+
     # ---- removing the old draft ---------------------------------------------
 
     # Returns [status, reason_or_nil]. status is "moved to Trash" or
@@ -149,7 +187,7 @@ module Mailmate
       return ["left in place", outcome] unless outcome == "moved"
 
       if wait_until { trash_source?(Mailmate::EmlLookup.source_url_for(eml_id).to_s) }
-        ["moved to Trash", nil]
+        [MOVED, nil]
       else
         ["left in place", "MailMate accepted the move but did not report it in Trash within #{trash_timeout.to_i}s; check MailMate"]
       end
@@ -174,13 +212,16 @@ module Mailmate
         result = driver.evaluate(<<~AS)
           tell application "MailMate"
             set u to message url of every message
+            if (count of u) is 0 then
+              return "MailMate's Drafts view does not show it yet (0 selected); usually a draft that has not synced to the mail server. Try again once it has"
+            end if
             if (count of u) is 1 then
               if item 1 of u is "#{url}" then
                 perform {"moveToMailbox:", "trash"}
                 return "moved"
               end if
             end if
-            return "selection was not exactly the old draft (" & (count of u) & " selected)"
+            return "selection was not exactly the draft (" & (count of u) & " selected)"
           end tell
         AS
         result.to_s

@@ -3,6 +3,7 @@
 require "optparse"
 require "json"
 require_relative "../flag_check"
+require_relative "../draft_reviser"
 
 module Mailmate
   module CLI
@@ -59,6 +60,10 @@ module Mailmate
           return 1
         end
 
+        if Mailmate::DraftReviser.draft_path?(path) && actions.any? { |name, _, _| name == "delete" }
+          return delete_draft(eml_id, path, message_id, actions, opts)
+        end
+
         warn_on_duplicates(message_id, eml_id)
 
         ok = drive(eml_id, message_id, actions, opts)
@@ -76,6 +81,32 @@ module Mailmate
         # (1) and "bad usage" (2). The MCP surfaces this as isError, and a
         # caller scripting mm-modify can branch on it.
         ok ? 0 : 3
+      end
+
+      # A draft's `mid:` URL opens a composer, where deleteMessage: does
+      # nothing, so the usual path would report success and leave the draft
+      # alone. Drafts go through DraftReviser instead: it selects the draft
+      # in its own viewer and moves it to Trash only if exactly that draft
+      # is selected. Exit 3 when the draft is left in place.
+      def delete_draft(eml_id, path, message_id, actions, opts)
+        if actions.size > 1
+          warn "mm-modify: #{eml_id}.eml is a draft; run `delete` on its own for a draft."
+          return 2
+        end
+        if opts[:dry_run]
+          say(opts, "delete (draft): would select #{eml_id}.eml in a MailMate viewer and move it to Trash")
+          return 0
+        end
+
+        status, reason, = Mailmate::DraftReviser.trash_draft(eml_id, path)
+        unless status == Mailmate::DraftReviser::MOVED
+          warn "delete (draft): #{eml_id}.eml left in place — #{reason}"
+          return 3
+        end
+
+        say(opts, "delete (draft): moved #{eml_id}.eml to Trash")
+        $stdout.puts JSON.generate(build_check_ticket(eml_id, message_id, actions)) if opts[:emit_check]
+        0
       end
 
       # A deferred-verification ticket: the target eml-id plus the #flags
@@ -131,7 +162,8 @@ module Mailmate
                                             original location, the rename happens last.
               junk / not-junk               Mark as junk / not junk
               mute                          Toggle mute state
-              delete                        Delete (move to trash)
+              delete                        Delete (move to trash). Drafts work too, but on
+                                            their own: `mm-modify <draft-id> delete`.
           BANNER
           o.on("--verify", "Print the message's current flags. Works with --dry-run as a post-hoc 'check state' probe (run the action first, then re-run with --dry-run --verify).") { opts[:verify] = true }
           o.on("--dry-run", "Print the actions; don't run") { opts[:dry_run] = true }
