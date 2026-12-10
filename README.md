@@ -376,11 +376,13 @@ mm-send -t friend@example.com -c cc@example.com -s "Status update" --send-now <<
 - on to the next
 EOF
 
-# Attach files: list them FIRST (see below)
-mm-send /path/to/photo1.jpg /path/to/photo2.jpg -t friend@example.com -s "Photos" <<<"See attached."
+# Attach files: put them LAST, behind `--` (see below)
+mm-send -t friend@example.com -s "Photos" -- /path/to/photo1.jpg /path/to/photo2.jpg <<<"See attached."
 ```
 
-**Attachments go first.** emate's `-f`/`-t`/`-c`/`-b`/`-s`/`--header` each take any number of values, so a file path right after one of them is read as another recipient or subject. The attachment is then dropped without an error. Put attachment paths before every flag, or right after a flag that takes no value such as `--send-now`. mm-send appends its own `--markup markdown` last for the same reason (fixed in 2.2.2; earlier versions put it first, which swallowed a leading attachment and turned off markdown rendering).
+**Attachments go last, behind `--`.** `--` ends the flags, so everything after it is a file. Anywhere else, emate can misread them. Its `-f`/`-t`/`-c`/`-b`/`-s`/`--header` flags each take any number of values, so a path right after one of them is read as another recipient or subject, and the attachment is dropped without an error. A path in front of the flags is worse: emate (MailMate 2.0r6292) then reads every flag after it as another attachment, so the message loses From/To/Subject, the threading headers and markdown rendering.
+
+Without a `--`, mm-send moves the paths it can tell are files behind one for you: those before the first flag, and those right after `--send-now` or a `--reply-to <id>`. Older callers that list files first keep working. mm-send's own `--markup markdown` and the flags `--reply-to` derives always land in front of the `--`.
 
 #### Replies, forwards, and threading
 

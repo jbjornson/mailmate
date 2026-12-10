@@ -31,12 +31,16 @@ module Mailmate
           stays available as the escape hatch when the parent isn't indexed.
 
         Attachments
-          Attachments are bare file paths. emate's address, subject and header
-          flags take any number of values, so a path right after one of them
-          is read as another recipient or subject, silently. List attachments
-          FIRST, or after a flag that takes no value such as --send-now.
+          Attachments are bare file paths. Put them LAST, behind `--`, which
+          ends the flags. emate's address, subject and header flags take any
+          number of values, so a path right after one of them is read as
+          another recipient or subject, silently; and a path in front of the
+          flags makes emate read every flag after it as another attachment.
 
-            mm-send /path/a.pdf -t friend@x -s "Docs" --send-now <<<"Attached."
+            mm-send -t friend@x -s "Docs" --send-now -- /path/a.pdf <<<"Attached."
+
+          Without a `--`, mm-send moves paths it can tell are files (before
+          the first flag, or right after --send-now) behind one for you.
 
         Identity selection
           `-f <address>` picks which of MailMate's configured identities sends.
@@ -67,6 +71,7 @@ module Mailmate
       # instead of the protocol stream getting corrupted.
       def run(argv)
         help = argv.include?("--help") || argv.include?("-h")
+        argv = normalize_attachments(argv)
 
         # Our own flags are peeled off BEFORE the platform/emate checks so
         # `--print-prefill` works as a pure query — markdownr calls it to fill
@@ -97,15 +102,14 @@ module Mailmate
         status.exitstatus || 1
       end
 
-      # The enforced `--markup markdown` goes LAST. emate parses with CLI11,
-      # where -f/-t/-c/-b/-r/-s/-m/--header each take any number of values:
-      # every bare word after one of them is read as another value until the
-      # next flag. Prepended, `--markup markdown photo.jpg -t …` read the
-      # photo as a second markup value, which dropped the attachment AND the
-      # markdown rendering while emate still exited 0 (2026-10-13: tenant
-      # mail from markdownr's compose popup, which lists attachments first).
-      # Last, nothing follows it to swallow. A caller's `--` ends option
-      # parsing, so the flag goes in front of that instead.
+      # The enforced `--markup markdown` goes after every other flag and in
+      # front of the `--` that normalize_attachments puts before any files.
+      # emate parses with CLI11, where -f/-t/-c/-b/-r/-s/-m/--header each take
+      # any number of values: every bare word after one of them is read as
+      # another value until the next flag. Prepended, `--markup markdown
+      # photo.jpg -t …` read the photo as a second markup value, which dropped
+      # the attachment AND the markdown rendering while emate still exited 0
+      # (2026-10-13). Files go behind `--`, so nothing can swallow them.
       def emate_args(argv)
         at = argv.index("--") || argv.length
         argv.dup.insert(at, "--markup", "markdown")
@@ -116,6 +120,51 @@ module Mailmate
       # scan below is deliberately literal rather than an OptionParser (which
       # would have to be taught every emate flag in order to ignore them).
       PARENT_FLAGS = { "--reply-to" => "reply", "--reply-all-to" => "reply-all", "--forward" => "forward" }.freeze
+
+      # Flags that take no value, so a bare word right after one can only be
+      # a file. Ours (--no-quote, --print-prefill) are stripped before emate
+      # runs, which would otherwise leave a file behind whatever flag came
+      # before them.
+      ZERO_VALUE_FLAGS = %w[--send-now --no-quote --print-prefill].freeze
+
+      # Attachments go behind a `--`, which ends option parsing. Listed first,
+      # emate (MailMate 2.0r6292) read every flag after the first path as
+      # another attachment: From/To/Subject, the threading headers and the
+      # markdown were all lost (2026-12-10). After a multi-value flag, a path
+      # is read as another value of that flag (2026-10-13). So bare words that
+      # can only be files move behind `--`: the ones before the first flag
+      # (markdownr's compose popup lists files first), and the ones right
+      # after a no-value flag or after a parent flag's single id. A bare word
+      # after an emate flag that takes values stays put, since it may be a
+      # second recipient. A caller's own `--` is left alone.
+      def normalize_attachments(argv)
+        return argv if argv.include?("--")
+
+        rest = []
+        files = []
+        file_ok = true
+        i = 0
+        while i < argv.length
+          arg = argv[i]
+          if PARENT_FLAGS.key?(arg)
+            rest.push(arg, *argv[i + 1, 1])
+            file_ok = true
+            i += 2
+            next
+          end
+
+          if arg.start_with?("-")
+            rest << arg
+            file_ok = ZERO_VALUE_FLAGS.include?(arg)
+          elsif file_ok
+            files << arg
+          else
+            rest << arg
+          end
+          i += 1
+        end
+        files.empty? ? argv : [*rest, "--", *files]
+      end
 
       # Returns [argv_for_emate, derived_or_nil]. When a parent flag is
       # present, derives the reply fields and splices them in as emate flags —
@@ -204,13 +253,18 @@ module Mailmate
 
       # Reply rules seed the body with the quoted original BELOW whatever the
       # caller wrote, matching what a mail client's Reply button produces.
+      #
+      # Both sides go through ReplyPrefill.utf8 before the join. Without a
+      # UTF-8 locale (LANG unset: launchd, GUI callers, an agent's shell)
+      # `$stdin.read` tags the body US-ASCII, and a non-ASCII body joined to
+      # a non-ASCII quote raised Encoding::CompatibilityError (2026-12-10).
       def append_quote(body, derived)
         return body unless derived[:quote]
 
-        quote = derived[:prefill].quoted_body.to_s
+        quote = Mailmate::ReplyPrefill.utf8(derived[:prefill].quoted_body.to_s)
         return body if quote.strip.empty?
 
-        "#{body.to_s.sub(/\n+\z/, '')}\n\n#{quote}"
+        "#{Mailmate::ReplyPrefill.utf8(body.to_s).sub(/\n+\z/, '')}\n\n#{quote}"
       end
 
       def print_prefill(derived)
