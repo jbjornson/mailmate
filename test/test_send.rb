@@ -80,9 +80,29 @@ class TestSend < Minitest::Test
   # so whatever bare word follows becomes another value. A leading
   # attachment after a prepended `--markup markdown` was read as markup.
   
-  def test_markup_goes_last_so_a_leading_attachment_stays_positional
-    args = Mailmate::CLI::Send.emate_args(["/tmp/photo.jpg", "-t", "x@y.z", "--send-now"])
-    assert_equal ["/tmp/photo.jpg", "-t", "x@y.z", "--send-now", "--markup", "markdown"], args
+  # Listed first, emate read every flag after the path as another attachment
+  # (2026-12-10), so a leading attachment moves behind `--` and the markup
+  # lands in front of it.
+  def test_a_leading_attachment_moves_behind_the_end_of_options_marker
+    send = Mailmate::CLI::Send
+    args = send.emate_args(send.normalize_attachments(["/tmp/photo.jpg", "-t", "x@y.z", "--send-now"]))
+    assert_equal ["-t", "x@y.z", "--send-now", "--markup", "markdown", "--", "/tmp/photo.jpg"], args
+  end
+
+  def test_files_after_a_no_value_flag_move_behind_the_marker
+    args = Mailmate::CLI::Send.normalize_attachments(["-t", "x@y.z", "--send-now", "/tmp/a.pdf", "/tmp/b.pdf"])
+    assert_equal ["-t", "x@y.z", "--send-now", "--", "/tmp/a.pdf", "/tmp/b.pdf"], args
+  end
+
+  # A bare word after a value-taking flag may be a second recipient.
+  def test_a_second_value_of_a_flag_stays_put
+    argv = ["-t", "a@x.y", "b@x.y", "-s", "Subject"]
+    assert_equal argv, Mailmate::CLI::Send.normalize_attachments(argv)
+  end
+
+  def test_a_callers_own_end_of_options_marker_is_left_alone
+    argv = ["/tmp/odd.pdf", "-t", "x@y.z", "--", "/tmp/a.pdf"]
+    assert_equal argv, Mailmate::CLI::Send.normalize_attachments(argv)
   end
   
   def test_markup_goes_before_a_callers_end_of_options_marker
@@ -185,6 +205,32 @@ class TestSend < Minitest::Test
     out = captured_argv(["--reply-to", "<parent@example.com>", "--", "/tmp/a.jpg"])
     argv_line = out.lines.first
     assert_match(/-s Re: Closet flickering .*--header In-Reply-To: .*--markup markdown -- \/tmp\/a\.jpg$/, argv_line.chomp)
+  end
+
+  # markdownr's compose popup lists files first; with a parent the derived
+  # flags must still land in front of them, not behind (2026-12-10).
+  def test_a_leading_attachment_on_a_reply_ends_up_behind_every_flag
+    argv_line = captured_argv(["/tmp/a.jpg", "--reply-to", "<parent@example.com>"]).lines.first.chomp
+    assert_match(/-s Re: Closet flickering .*--header References: .*--markup markdown -- \/tmp\/a\.jpg$/, argv_line)
+  end
+
+  # --reply-to takes exactly one id, so a path after it is a file. Once the
+  # flag is stripped it would otherwise follow -t and become a recipient.
+  def test_a_file_after_the_parent_id_moves_behind_the_marker
+    argv_line = captured_argv(["-t", "x@y.z", "--reply-to", "<p@example.com>", "/tmp/a.jpg"]).lines.first.chomp
+    assert_includes argv_line, "-t x@y.z "
+    assert_match(/ -- \/tmp\/a\.jpg$/, argv_line)
+  end
+
+  # Without a UTF-8 locale `$stdin.read` tags the body US-ASCII; joined to a
+  # non-ASCII quote it raised Encoding::CompatibilityError (2026-12-10).
+  def test_a_body_read_without_a_utf8_locale_joins_a_utf8_quote
+    body = "Freundliche Gr\xC3\xBCsse\n".dup.force_encoding(Encoding::US_ASCII)
+    derived = { quote: true, prefill: sample_prefill(quoted_body: "> Grüsse aus Zürich\n") }
+    out = Mailmate::CLI::Send.append_quote(body, derived)
+    assert_equal Encoding::UTF_8, out.encoding
+    assert out.valid_encoding?
+    assert_includes out, "Freundliche Grüsse\n\n> Grüsse aus Zürich"
   end
 
   def test_explicitly_passed_fields_win_over_derived_ones

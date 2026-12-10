@@ -71,6 +71,15 @@ module Mailmate
       )
     end
 
+    # A UTF-8 string whatever the source said: bytes that are not valid UTF-8
+    # are replaced rather than raised on when the quote is joined. Public so
+    # CLI::Send can normalize the reply body it joins the quote to.
+    def utf8(text)
+      return text if text.encoding == Encoding::UTF_8 && text.valid_encoding?
+
+      text.dup.force_encoding(Encoding::UTF_8).scrub("\uFFFD")
+    end
+
     private
 
     def load_parent(input)
@@ -192,14 +201,6 @@ module Mailmate
       utf8(part.decoded.to_s)
     rescue StandardError
       ""
-    end
-
-    # A UTF-8 string whatever the source said: bytes that are not valid UTF-8
-    # are replaced rather than raised on when the quote is joined.
-    def utf8(text)
-      return text if text.encoding == Encoding::UTF_8 && text.valid_encoding?
-
-      text.dup.force_encoding(Encoding::UTF_8).scrub("\uFFFD")
     end
 
     # The text/html part rendered to markdown (Mailmate::HtmlMarkdown), or ""
