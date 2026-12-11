@@ -1270,6 +1270,23 @@ class TestCliSearchLimitAndSort < Minitest::Test
     end
   end
 
+  # The MCP server passes --max-cell for every format; a document honours it
+  # as the CSV does, so one spam subject can't swell the reply.
+  def test_json_format_honours_max_cell
+    with_limit_fixture do
+      out, err, code = run_format("json", "id from", "--limit", "2", "--max-cell", "5")
+      assert_equal 0, code, err
+      assert_equal [{ "id" => "2", "from" => "bob@…" }, { "id" => "1", "from" => "alic…" }],
+                   JSON.parse(out)["rows"]
+    end
+  end
+
+  def test_document_cell_shortens_by_characters_after_decoding
+    assert_equal "café…", S.document_cell("caf\xC3\xA9 au lait".b, 5), "counted in characters, not bytes"
+    assert_equal "café au lait", S.document_cell("caf\xC3\xA9 au lait".b, nil)
+    assert_nil S.document_cell(nil, 5)
+  end
+
   def test_json_format_carries_stderr_notices_one_string_each
     with_limit_fixture do
       out, err, code = run_format("json", "id", query: "from:alice")

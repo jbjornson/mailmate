@@ -170,11 +170,12 @@ module Mailmate
         end
 
         fields = opts[:document][:fields]
+        max = opts[:max_cell]
         doc = {
           schema:  DOCUMENT_SCHEMA,
           stats:   opts[:stats_result],
           fields:  fields,
-          rows:    opts[:document][:rows].map { |cells| fields.zip(cells.map { document_text(_1) }).to_h },
+          rows:    opts[:document][:rows].map { |cells| fields.zip(cells.map { document_cell(_1, max) }).to_h },
           notices: collector.notices,
         }
         # One object, two spellings: round-trip through JSON so YAML sees
@@ -184,7 +185,16 @@ module Mailmate
         0
       end
 
-      # A cell as it goes into the document. JSON strings must be valid
+      # A cell as it goes into the document: made valid UTF-8 first, then
+      # shortened to --max-cell like a CSV cell. In that order the cap counts
+      # characters, and never cuts a multi-byte character of a cell that
+      # arrived tagged binary.
+      def document_cell(cell, max)
+        text = document_text(cell)
+        max && text.is_a?(String) ? shorten(text, max) : text
+      end
+
+      # A cell made safe for the document. JSON strings must be valid
       # UTF-8, and a cell can arrive tagged binary or carrying a stray
       # Latin-1 byte from a header or an IMAP keyword. Valid UTF-8 passes
       # through untouched; any other byte becomes U+FFFD, so one odd

@@ -160,6 +160,8 @@ For Claude Desktop, use the same command path in `claude_desktop_config.json` as
 
 Every tool answers in its text content. `search` takes a `format` argument (`csv`, the default, or `json` or `yaml`, the same as `mmsearch --format`). A JSON answer, from `search` with `format: "json"` or from `resolve_id`, is also returned as `structuredContent`, and it is the same object. Nothing else carries `structuredContent`, because clients such as Claude Code and Claude Desktop show it *instead of* the text whenever it is present. The rule and its tests are described in [docs/MCP results.md](<docs/MCP results.md>).
 
+`send` is opt-in: the server lists it only when it runs with `MAILMATE_MCP_ENABLE_SEND=1`. Without it, compose with `draft`, and the user sends from MailMate. `search` always returns `id` as the first column, and in every format it shortens any value longer than 200 characters to end in `…` (`mmsearch --max-cell 200`). Use `message` to read the full text.
+
 ## Example usage
 
 ### `mmsearch` — find messages
