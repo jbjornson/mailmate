@@ -47,16 +47,18 @@ module Mailmate
 
     # Derived paths. Each follows from app_support_dir; if a user has a
     # non-default MailMate install, overriding app_support_dir flows through.
-    # MailMate names the store `Messages.noindex` by default and `Messages`
-    # when Spotlight indexing of messages is enabled. Prefer `.noindex`, fall
-    # back to `Messages` if only that exists. Checked on every call so a
-    # Spotlight toggle while a long-lived MCP server runs is picked up.
+    # MailMate stores mail under `Messages.noindex/` on most installs, but some
+    # long-lived installs still use the older `Messages/` folder name, and
+    # turning on Spotlight indexing of messages renames the store to it.
+    # Prefer `Messages.noindex` (also the answer when neither exists yet), and
+    # fall back to `Messages` only when that is the one actually on disk.
+    # Checked on every call, so a rename while a long-lived MCP server runs is
+    # picked up.
     def imap_root
       noindex = File.join(app_support_dir, "Messages.noindex", "IMAP")
-      return noindex if File.directory?(noindex)
-
-      indexed = File.join(app_support_dir, "Messages", "IMAP")
-      File.directory?(indexed) ? indexed : noindex
+      legacy  = File.join(app_support_dir, "Messages", "IMAP")
+      return legacy if !File.directory?(noindex) && File.directory?(legacy)
+      noindex
     end
 
     def db_headers

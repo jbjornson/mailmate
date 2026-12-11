@@ -158,6 +158,8 @@ Or add manually to `~/.claude.json` under `"mcpServers"`:
 
 For Claude Desktop, use the same command path in `claude_desktop_config.json` as shown under the one-line installer. Restart Claude Desktop after any change to server code or config.
 
+Every tool answers in its text content. `search` takes a `format` argument (`csv`, the default, or `json` or `yaml`, the same as `mmsearch --format`). A JSON answer, from `search` with `format: "json"` or from `resolve_id`, is also returned as `structuredContent`, and it is the same object. Nothing else carries `structuredContent`, because clients such as Claude Code and Claude Desktop show it *instead of* the text whenever it is present. The rule and its tests are described in [docs/MCP results.md](<docs/MCP results.md>).
+
 ## Example usage
 
 ### `mmsearch` — find messages
@@ -201,13 +203,15 @@ mmsearch 'f acme' --limit 10 --sort from
 | `<header>:<term>` | Any indexed header contains (`delivered-to:joe`). A header this store has never seen is a usage error, not an empty result. |
 | `!<value>` | Negate, e.g. `f !smith` = From does NOT contain smith; works on dates too (`d !3d` = more than 3 days ago). |
 
-Dates match on the **display-zone day** — the same day the `date`/`time` output columns show. An impossible date term or combination (`d 2026-02-31`, `d >2026 d <2025`) is a usage error, not a silent empty result. Familiar foreign `key:value` tokens (`from:bob`, `date:today`, `after:2026-08-01`, `older_than:2w`) are auto-translated to quicksearch with each rewrite announced on stderr; unrecognized keys (`is:unread`) are searched as literal text, and an empty result says so.
+Dates match on the **display-zone day** — the same day the `date`/`time` output columns show. An impossible date term or combination (`d 2026-02-31`, `d >2026 d <2025`) is a usage error, not a silent empty result. Familiar foreign `key:value` tokens (`from:bob`, `date:today`, `after:2026-08-01`, `older_than:2w`) are auto-translated to quicksearch with each rewrite announced on stderr; unrecognized keys (`filename:pdf`) are searched as literal text, and an empty result says so.
 
 The `--mailbox` argument accepts an account, an `account/path`, a bare mailbox name matched across accounts, or a **smart-mailbox name** (e.g. `Newsletters`, `Receipts`, `Priority`) whose filter is ANDed into the search.
 
 **Output fields.** Default columns are `flags date time direction party subject`. Prefix a field list with `+` to add to the defaults; a bare list replaces them (include `id` yourself if you want it).
 
-**Limiting and ordering.** `--limit N` returns the N *newest* matches, chosen after the full scan; `--limit-by KEY[:asc|desc]` changes which rows survive (`date:asc` = the N oldest). `--sort KEY[:asc|desc]` orders the emitted rows independently, so `--limit 10 --sort from` is the ten newest shown by sender. Bare `--sort asc|desc|none` still means date; a bare key reads the way the key does (date/time newest-first, text A→Z); ties break newest-first. A truncated result says so on stderr (`[limit] showing 200 of 319 matches …`) so stdout stays clean CSV. `--scan-limit N` is a different thing: it stops the *scan* after N matches in undefined order — a speed bound for slow `--all` body scans, never a way to pick rows. (Before 2.0, `--limit` had those scan-cap semantics: N arbitrary matches, however sorted.) `--offset N` skips the first N rows of that ordering before taking `--limit` — rows 1001–1200 newest-first is `--offset 1000 --limit 200`; offsets drift as mail arrives, so a date term (`d <2026-08-25`) is the stable way to page a live mailbox. `--stats` replaces the prose notices with one machine-readable line, first on stderr — `stats: {"schema":1,"matches":321,"returned":3,"scan_capped":false,…}` — whose keys are additive-only; scripts and the MCP server read that instead of parsing prose.
+**Limiting and ordering.** `--limit N` returns the N *newest* matches, chosen after the full scan; `--limit-by KEY[:asc|desc]` changes which rows survive (`date:asc` = the N oldest). `--sort KEY[:asc|desc]` orders the emitted rows independently, so `--limit 10 --sort from` is the ten newest shown by sender. Bare `--sort asc|desc|none` still means date; a bare key reads the way the key does (date/time newest-first, text A→Z); ties break newest-first. A truncated result says so on stderr (`[limit] showing 200 of 319 matches …`) so stdout stays clean CSV. `--scan-limit N` is a different thing: it stops the *scan* after N matches in undefined order — a speed bound for slow `--all` body scans, never a way to pick rows. (Before 2.0, `--limit` had those scan-cap semantics: N arbitrary matches, however sorted.) `--offset N` skips the first N rows of that ordering before taking `--limit` — rows 1001–1200 newest-first is `--offset 1000 --limit 200`; offsets drift as mail arrives, so a date term (`d <2026-08-25`) is the stable way to page a live mailbox. `--stats` replaces the prose notices with one machine-readable line, first on stderr — `stats: {"schema":1,"matches":321,"returned":3,"scan_capped":false,…}` — whose keys are additive-only; scripts read that instead of parsing prose, and the MCP server's CSV search asks for it so the model sees the true match total.
+
+**Structured output.** `--format json` or `--format yaml` writes one document on stdout in place of the CSV: `{schema, stats, fields, rows, notices}`, where `stats` is the `--stats` object, `rows` holds one object per message keyed by field name (`{"id": "183715", "subject": "…"}`), and `notices` holds every message a `--stats` CSV run would have printed on stderr after the stats line, such as query translations and zero-result hints. Truncation is reported in `stats` (`matches` against `returned`), not as a notice. On success nothing goes to stderr, so the document alone is the whole answer. JSON and YAML are the same object in two spellings. A failed run writes no document and explains on stderr, as the CSV run does. `--format csv` is the default.
 
 | Field | What it shows |
 |---|---|
@@ -243,6 +247,10 @@ mmmessage 183715 --mailmate
 
 # Render an HTML-only message as clean markdown (no-op for text/plain bodies)
 mmmessage 183715 --markdown
+
+# Every identifier as JSON: eml_id, message_id, message_url (portable),
+# mid_url (drives MailMate locally), path, mailbox
+mmmessage 183715 --resolve
 ```
 
 `--markdown` uses `reverse_markdown` + Nokogiri preprocessing (`Mailmate::HtmlMarkdown`, shared with the quoted original of a reply/forward): it drops `<head>`/`<style>`/`<script>`/comments, hidden (`display:none`) elements and tracking pixels, strips newsletter preview-text padding (zero-width chars, non-breaking spaces), and — the part that makes transactional mail readable — unwraps nested *layout* tables into flowing text while keeping real data tables (a regular grid of short cells) as markdown tables. The raw source is still available with `--raw`.

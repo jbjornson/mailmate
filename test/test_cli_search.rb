@@ -1244,6 +1244,139 @@ class TestCliSearchLimitAndSort < Minitest::Test
     refute_includes err, "stats:"
     assert_includes err, "unknown field"
   end
+
+  # ---- --format json|yaml ----
+
+  # Runs mmsearch with --format; returns [stdout, stderr, exit code].
+  def run_format(format, fields, *argv, query: "")
+    code = nil
+    out, err = capture_io { code = S.run([query, fields, *argv, "--format", format]) }
+    [out, err, code]
+  end
+
+  def test_json_format_is_one_document_with_rows_keyed_by_field
+    with_limit_fixture do
+      out, err, code = run_format("json", "id from", "--limit", "2")
+      assert_equal 0, code
+      assert_empty err, "everything the run says belongs in the document"
+      doc = JSON.parse(out)
+      assert_equal 1, doc["schema"]
+      assert_equal %w[id from], doc["fields"]
+      assert_equal [{ "id" => "2", "from" => "bob@example.com" },
+                    { "id" => "1", "from" => "alice@example.com" }], doc["rows"]
+      assert_equal 30, doc["stats"]["matches"], "the stats object stands in for the [limit] prose"
+      assert_equal 2,  doc["stats"]["returned"]
+      assert_equal [], doc["notices"]
+    end
+  end
+
+  def test_json_format_carries_stderr_notices_one_string_each
+    with_limit_fixture do
+      out, err, code = run_format("json", "id", query: "from:alice")
+      assert_equal 0, code
+      assert_empty err
+      notices = JSON.parse(out)["notices"]
+      assert_equal 1, notices.size, "a multi-line warn is one notice"
+      assert_match(/\Atranslated foreign search syntax.*\n.*from:alice/m, notices.first)
+    end
+  end
+
+  def test_yaml_format_is_the_same_object_as_json
+    with_limit_fixture do
+      json, = run_format("json", "id from date", "--limit", "3", query: "from:bob")
+      yaml, = run_format("yaml", "id from date", "--limit", "3", query: "from:bob")
+      assert_equal JSON.parse(json), YAML.safe_load(yaml)
+    end
+  end
+
+  def test_format_failure_writes_no_document_and_speaks_on_stderr
+    with_limit_fixture do
+      out, err, code = run_format("json", "id bogus")
+      assert_equal 2, code
+      assert_empty out
+      assert_includes err, "Unknown field(s): bogus"
+    end
+  end
+
+  def test_format_rejects_an_unknown_value_as_a_usage_error
+    _, err, code = run_format("xml", "id")
+    assert_equal 2, code
+    assert_includes err, "invalid argument: --format xml"
+  end
+
+  def test_json_format_survives_a_cell_that_is_not_valid_utf8
+    froms = { 1 => "caf\xE9@example.com".b, 2 => "caf\xC3\xA9@example.com".b, 3 => "plain@example.com" }
+    Dir.mktmpdir do |dir|
+      msgs = File.join(dir, "Messages.noindex", "IMAP", "acct", "INBOX.mailbox", "Messages")
+      FileUtils.mkdir_p(msgs)
+      dates = {}
+      froms.each_key do |id|
+        dates[id] = "2026-01-0#{id} 12:00:00 +0000"
+        File.write(File.join(msgs, "#{id}.eml"), "From: x@example.com\nSubject: s#{id}\n\nbody\n")
+      end
+      readers = { "#date" => FakeValueReader.new(dates), "from" => FakeValueReader.new(froms) }
+      with_config(env: { "MAILMATE_APP_SUPPORT_DIR" => dir, "MAILMATE_DISPLAY_TIMEZONE" => "+00:00" }) do
+        S.stub(:reader_for, ->(name) { readers[name] }) do
+          out, err, code = run_format("json", "id from", "--sort", "id:asc")
+          assert_equal 0, code, err
+          assert_equal ["caf�@example.com", "café@example.com", "plain@example.com"],
+                       JSON.parse(out)["rows"].map { _1["from"] },
+                       "a stray byte becomes U+FFFD; valid UTF-8 tagged binary passes through"
+        end
+      end
+    end
+  end
+
+  def test_document_text_makes_any_cell_safe_for_json
+    assert_equal "caf�", S.document_text("caf\xE9".b), "a stray byte becomes U+FFFD"
+    assert_equal "café", S.document_text("caf\xC3\xA9".b), "valid UTF-8 tagged binary passes through"
+    assert_equal Encoding::UTF_8, S.document_text("plain".b).encoding
+    plain = "already fine"
+    assert_same plain, S.document_text(plain), "a good cell is not copied"
+    assert_nil S.document_text(nil)
+    JSON.generate(S.document_text("\xFF\xFE tag".b)) # must not raise
+  end
+
+  # ---- argument edges that used to raise or misbehave ----
+
+  def usage_error(*argv)
+    code = nil
+    out, err = capture_io { code = S.run(argv) }
+    assert_equal 2, code, "#{argv.inspect} must be a usage error, got: #{err}"
+    assert_empty out
+    err
+  end
+
+  def test_a_negative_limit_is_a_usage_error_not_an_exception
+    assert_includes usage_error("", "id", "--limit", "-5"), "limit cannot be negative"
+  end
+
+  def test_a_scan_limit_below_one_is_a_usage_error
+    assert_includes usage_error("", "id", "--scan-limit", "0"), "scan-limit must be at least 1"
+  end
+
+  def test_an_empty_sort_is_a_usage_error_not_date_descending
+    assert_includes usage_error("", "id", "--sort", ""), "empty value"
+  end
+
+  def test_limit_zero_returns_no_rows_but_the_true_total
+    with_limit_fixture do
+      rows, err = run_search("id", "--limit", "0", "--stats")
+      assert_empty rows
+      assert_equal 30, stats_of(err)["matches"]
+    end
+  end
+
+  def test_a_blank_fields_list_means_the_default_fields
+    with_limit_fixture(count: 2) do
+      code = nil
+      out, = capture_io { code = S.run(["", "", "--no-align"]) }
+      assert_equal 0, code
+      assert_equal "id,flags,date,time,dir,party,subject", out.lines.first.chomp
+      out, = capture_io { S.run(["", "--fields", "  ", "--no-align"]) }
+      assert_equal "id,flags,date,time,dir,party,subject", out.lines.first.chomp
+    end
+  end
 end
 
 # Output formatting: one very long value (spam subjects can be thousands of
